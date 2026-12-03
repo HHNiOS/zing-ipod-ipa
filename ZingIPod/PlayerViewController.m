@@ -135,7 +135,16 @@ static NSString * const kSavedPlaylistsKey = @"zing_saved_playlists_v1";
 
     self.tabControl = [[UISegmentedControl alloc] initWithItems:@[@"Tìm kiếm", @"Đang phát (0)", @"Playlist"]];
     self.tabControl.selectedSegmentIndex = 0;
-    self.tabControl.tintColor = [UIColor colorWithRed:0.61 green:0.35 blue:0.71 alpha:1.0];
+    UIColor *accentPurple = [UIColor colorWithRed:0.61 green:0.35 blue:0.71 alpha:1.0];
+    if (@available(iOS 13.0, *)) {
+        self.tabControl.selectedSegmentTintColor = accentPurple;
+        self.tabControl.backgroundColor = [UIColor colorWithWhite:0.15 alpha:1.0];
+        [self.tabControl setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor lightGrayColor], NSFontAttributeName: [UIFont systemFontOfSize:12]} forState:UIControlStateNormal];
+        [self.tabControl setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor whiteColor], NSFontAttributeName: [UIFont boldSystemFontOfSize:12]} forState:UIControlStateSelected];
+    } else {
+        self.tabControl.tintColor = accentPurple;
+        [self.tabControl setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:12]} forState:UIControlStateNormal];
+    }
     [self.tabControl addTarget:self action:@selector(onTabChanged:) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:self.tabControl];
 
@@ -171,6 +180,9 @@ static NSString * const kSavedPlaylistsKey = @"zing_saved_playlists_v1";
     self.tableView.delegate = self;
     self.tableView.backgroundColor = [UIColor clearColor];
     self.tableView.separatorColor = [UIColor colorWithWhite:0.2 alpha:1.0];
+    if (@available(iOS 11.0, *)) {
+        self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    }
     [self.view addSubview:self.tableView];
 
     self.statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -218,6 +230,9 @@ static NSString * const kSavedPlaylistsKey = @"zing_saved_playlists_v1";
     self.seekSlider.minimumValue = 0.0;
     self.seekSlider.maximumValue = 1.0;
     self.seekSlider.minimumTrackTintColor = [UIColor colorWithRed:0.61 green:0.35 blue:0.71 alpha:1.0];
+    self.seekSlider.maximumTrackTintColor = [UIColor colorWithWhite:0.3 alpha:1.0];
+    [self.seekSlider setThumbImage:[self sliderThumbImageWithDiameter:14.0] forState:UIControlStateNormal];
+    [self.seekSlider setThumbImage:[self sliderThumbImageWithDiameter:18.0] forState:UIControlStateHighlighted];
     [self.seekSlider addTarget:self action:@selector(onSeekTouchDown) forControlEvents:UIControlEventTouchDown];
     [self.seekSlider addTarget:self action:@selector(onSeekRelease) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
     [self.playerDock addSubview:self.seekSlider];
@@ -233,6 +248,11 @@ static NSString * const kSavedPlaylistsKey = @"zing_saved_playlists_v1";
     [self.playerDock addSubview:self.playBtn];
     [self.playerDock addSubview:self.nextBtn];
     [self.playerDock addSubview:self.repeatBtn];
+}
+
+- (void)viewSafeAreaInsetsDidChange {
+    [super viewSafeAreaInsetsDidChange];
+    [self.view setNeedsLayout];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -278,12 +298,25 @@ static NSString * const kSavedPlaylistsKey = @"zing_saved_playlists_v1";
     self.repeatBtn.frame  = CGRectMake(12 + (btnW + 4) * 4, btnY, btnW, 38);
 }
 
+- (UIImage *)sliderThumbImageWithDiameter:(CGFloat)diameter {
+    CGSize size = CGSizeMake(diameter, diameter);
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGContextSetFillColorWithColor(ctx, [UIColor whiteColor].CGColor);
+    CGContextFillEllipseInRect(ctx, CGRectMake(0, 0, diameter, diameter));
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img;
+}
+
 - (UIButton *)makeControlButton:(NSString *)title frame:(CGRect)frame primary:(BOOL)primary action:(SEL)action {
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
     btn.frame = frame;
     [btn setTitle:title forState:UIControlStateNormal];
     [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     btn.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+    btn.titleLabel.adjustsFontSizeToFitWidth = YES;
+    btn.titleLabel.minimumScaleFactor = 0.75;
     btn.backgroundColor = primary
         ? [UIColor colorWithRed:0.61 green:0.35 blue:0.71 alpha:1.0]
         : [UIColor colorWithWhite:0.2 alpha:1.0];
