@@ -1,6 +1,7 @@
 #import "PlayerViewController.h"
 #import "ZingAPI.h"
 #import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
 
 typedef NS_ENUM(NSInteger, RepeatMode) {
     RepeatModeOff = 0,
@@ -8,13 +9,20 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     RepeatModeOne = 2
 };
 
+static NSString * const kSavedPlaylistsKey = @"zing_saved_playlists_v1";
+
 @interface PlayerViewController () <UISearchBarDelegate, UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UISearchBar *searchBar;
 @property (nonatomic, strong) UISegmentedControl *tabControl;
+@property (nonatomic, strong) UIView *playlistHeaderBar;
+@property (nonatomic, strong) UIButton *playlistActionLeftBtn;
+@property (nonatomic, strong) UIButton *playlistActionRightBtn;
+@property (nonatomic, strong) UILabel *playlistHeaderTitle;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *statusLabel;
 
 @property (nonatomic, strong) UIView *playerDock;
+@property (nonatomic, strong) UIView *dividerLine;
 @property (nonatomic, strong) UILabel *npTitleLabel;
 @property (nonatomic, strong) UILabel *npArtistLabel;
 @property (nonatomic, strong) UISlider *seekSlider;
@@ -28,12 +36,13 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
 
 @property (nonatomic, strong) NSArray<ZingSong *> *searchResults;
 @property (nonatomic, strong) NSMutableArray<ZingSong *> *queue;
+@property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *playlists;
+@property (nonatomic, assign) NSInteger selectedPlaylistIndex;
 @property (nonatomic, assign) NSInteger currentIndex;
 @property (nonatomic, assign) BOOL shuffleOn;
 @property (nonatomic, assign) RepeatMode repeatMode;
 @property (nonatomic, assign) BOOL isSeeking;
 
-@property (nonatomic, strong) UIView *dividerLine;
 @property (nonatomic, strong) AVPlayer *player;
 @property (nonatomic, strong) id timeObserver;
 @end
@@ -45,11 +54,14 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     self.view.backgroundColor = [UIColor colorWithRed:0.07 green:0.07 blue:0.08 alpha:1.0];
     self.searchResults = @[];
     self.queue = [NSMutableArray array];
+    self.selectedPlaylistIndex = -1;
     self.currentIndex = -1;
     self.repeatMode = RepeatModeOff;
     self.shuffleOn = NO;
 
+    [self loadPlaylists];
     [self setupUI];
+    [self setupRemoteCommands];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(onTrackEnded:)
@@ -68,6 +80,43 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     return UIStatusBarStyleLightContent;
 }
 
+#pragma mark - Playlists Storage
+
+- (void)loadPlaylists {
+    self.playlists = [NSMutableArray array];
+    NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:kSavedPlaylistsKey];
+    if ([saved isKindOfClass:[NSArray class]]) {
+        for (NSDictionary *pl in saved) {
+            if (![pl isKindOfClass:[NSDictionary class]]) continue;
+            NSMutableDictionary *mutPl = [NSMutableDictionary dictionary];
+            mutPl[@"name"] = pl[@"name"] ?: @"Playlist";
+            NSMutableArray *songs = [NSMutableArray array];
+            for (NSDictionary *sd in (pl[@"songs"] ?: @[])) {
+                ZingSong *s = [ZingSong fromDictionary:sd];
+                if (s && s.songId.length > 0) {
+                    [songs addObject:[s toDictionary]];
+                }
+            }
+            mutPl[@"songs"] = songs;
+            [self.playlists addObject:mutPl];
+        }
+    }
+    if (self.playlists.count == 0) {
+        [self.playlists addObject:[NSMutableDictionary dictionaryWithDictionary:@{
+            @"name": @"Yêu thích",
+            @"songs": [NSMutableArray array]
+        }]];
+        [self savePlaylists];
+    }
+}
+
+- (void)savePlaylists {
+    [[NSUserDefaults standardUserDefaults] setObject:self.playlists forKey:kSavedPlaylistsKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+#pragma mark - UI Setup
+
 - (void)setupUI {
     self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectZero];
     self.searchBar.delegate = self;
@@ -84,11 +133,38 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     }
     [self.view addSubview:self.searchBar];
 
-    self.tabControl = [[UISegmentedControl alloc] initWithItems:@[@"Tìm kiếm", @"Danh sách (0)"]];
+    self.tabControl = [[UISegmentedControl alloc] initWithItems:@[@"Tìm kiếm", @"Đang phát (0)", @"Playlist"]];
     self.tabControl.selectedSegmentIndex = 0;
     self.tabControl.tintColor = [UIColor colorWithRed:0.61 green:0.35 blue:0.71 alpha:1.0];
     [self.tabControl addTarget:self action:@selector(onTabChanged:) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:self.tabControl];
+
+    self.playlistHeaderBar = [[UIView alloc] initWithFrame:CGRectZero];
+    self.playlistHeaderBar.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1.0];
+    self.playlistHeaderBar.hidden = YES;
+    [self.view addSubview:self.playlistHeaderBar];
+
+    self.playlistActionLeftBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.playlistActionLeftBtn setTitle:@"+ Tạo mới" forState:UIControlStateNormal];
+    [self.playlistActionLeftBtn setTitleColor:[UIColor colorWithRed:0.8 green:0.6 blue:0.95 alpha:1.0] forState:UIControlStateNormal];
+    self.playlistActionLeftBtn.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    [self.playlistActionLeftBtn addTarget:self action:@selector(onPlaylistLeftAction) forControlEvents:UIControlEventTouchUpInside];
+    [self.playlistHeaderBar addSubview:self.playlistActionLeftBtn];
+
+    self.playlistHeaderTitle = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.playlistHeaderTitle.text = @"Danh sách Playlist";
+    self.playlistHeaderTitle.textColor = [UIColor whiteColor];
+    self.playlistHeaderTitle.font = [UIFont boldSystemFontOfSize:13];
+    self.playlistHeaderTitle.textAlignment = NSTextAlignmentCenter;
+    [self.playlistHeaderBar addSubview:self.playlistHeaderTitle];
+
+    self.playlistActionRightBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.playlistActionRightBtn setTitle:@"Phát tất cả" forState:UIControlStateNormal];
+    [self.playlistActionRightBtn setTitleColor:[UIColor colorWithRed:0.8 green:0.6 blue:0.95 alpha:1.0] forState:UIControlStateNormal];
+    self.playlistActionRightBtn.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    self.playlistActionRightBtn.hidden = YES;
+    [self.playlistActionRightBtn addTarget:self action:@selector(onPlayAllPlaylist) forControlEvents:UIControlEventTouchUpInside];
+    [self.playlistHeaderBar addSubview:self.playlistActionRightBtn];
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.dataSource = self;
@@ -172,8 +248,15 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     self.searchBar.frame = CGRectMake(0, topPad, bounds.size.width, 44);
     self.tabControl.frame = CGRectMake(12, topPad + 50, bounds.size.width - 24, 30);
 
+    CGFloat barTop = topPad + 88.0;
+    CGFloat headerH = (self.tabControl.selectedSegmentIndex == 2) ? 38.0 : 0.0;
+    self.playlistHeaderBar.frame = CGRectMake(0, barTop, bounds.size.width, headerH);
+    self.playlistActionLeftBtn.frame = CGRectMake(8, 0, 88, headerH);
+    self.playlistHeaderTitle.frame = CGRectMake(96, 0, bounds.size.width - 192, headerH);
+    self.playlistActionRightBtn.frame = CGRectMake(bounds.size.width - 96, 0, 88, headerH);
+
     CGFloat dockHeight = 140.0 + bottomPad;
-    CGFloat listTop = topPad + 88.0;
+    CGFloat listTop = barTop + headerH;
     self.tableView.frame = CGRectMake(0, listTop, bounds.size.width, bounds.size.height - listTop - dockHeight);
     self.statusLabel.frame = CGRectMake(16, listTop + 20, bounds.size.width - 32, 44);
 
@@ -209,26 +292,208 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     return btn;
 }
 
+#pragma mark - Lock Screen / Remote Commands
+
+- (void)setupRemoteCommands {
+    MPRemoteCommandCenter *rcc = [MPRemoteCommandCenter sharedCommandCenter];
+    __weak typeof(self) weakSelf = self;
+
+    [rcc.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        if (weakSelf.player && weakSelf.player.rate == 0.0) {
+            [weakSelf onPlayTap];
+            return MPRemoteCommandHandlerStatusSuccess;
+        }
+        return MPRemoteCommandHandlerStatusCommandFailed;
+    }];
+    [rcc.pauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        if (weakSelf.player && weakSelf.player.rate != 0.0) {
+            [weakSelf onPlayTap];
+            return MPRemoteCommandHandlerStatusSuccess;
+        }
+        return MPRemoteCommandHandlerStatusCommandFailed;
+    }];
+    [rcc.togglePlayPauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        [weakSelf onPlayTap];
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+    [rcc.nextTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        [weakSelf onNextTap];
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+    [rcc.previousTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        [weakSelf onPrevTap];
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+    if (@available(iOS 9.1, *)) {
+        [rcc.changePlaybackPositionCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+            MPChangePlaybackPositionCommandEvent *posEvent = (MPChangePlaybackPositionCommandEvent *)event;
+            if (weakSelf.player) {
+                [weakSelf.player seekToTime:CMTimeMakeWithSeconds(posEvent.positionTime, NSEC_PER_SEC)];
+                [weakSelf updateNowPlayingInfo];
+                return MPRemoteCommandHandlerStatusSuccess;
+            }
+            return MPRemoteCommandHandlerStatusCommandFailed;
+        }];
+    }
+}
+
+- (void)updateNowPlayingInfo {
+    if (self.currentIndex < 0 || self.currentIndex >= (NSInteger)self.queue.count) {
+        [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
+        return;
+    }
+    ZingSong *song = self.queue[self.currentIndex];
+    Float64 cur = self.player ? CMTimeGetSeconds(self.player.currentTime) : 0.0;
+    Float64 dur = (self.player && self.player.currentItem) ? CMTimeGetSeconds(self.player.currentItem.duration) : (Float64)song.duration;
+    if (isnan(cur) || cur < 0) cur = 0.0;
+    if (isnan(dur) || dur <= 0) dur = (Float64)song.duration;
+
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    info[MPMediaItemPropertyTitle] = song.title ?: @"ZingIPod";
+    info[MPMediaItemPropertyArtist] = song.artist ?: @"";
+    info[MPMediaItemPropertyPlaybackDuration] = @(dur);
+    info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(cur);
+    info[MPNowPlayingInfoPropertyPlaybackRate] = @(self.player ? self.player.rate : 0.0);
+    [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = info;
+}
+
+#pragma mark - Helpers & Tabs
+
 - (NSString *)formatTime:(NSInteger)seconds {
     if (seconds < 0) seconds = 0;
     return [NSString stringWithFormat:@"%ld:%02ld", (long)(seconds / 60), (long)(seconds % 60)];
 }
 
 - (void)updateQueueTabTitle {
-    [self.tabControl setTitle:[NSString stringWithFormat:@"Danh sách (%lu)", (unsigned long)self.queue.count] forSegmentAtIndex:1];
+    [self.tabControl setTitle:[NSString stringWithFormat:@"Đang phát (%lu)", (unsigned long)self.queue.count] forSegmentAtIndex:1];
+}
+
+- (void)refreshPlaylistHeader {
+    BOOL isPlaylistTab = (self.tabControl.selectedSegmentIndex == 2);
+    self.playlistHeaderBar.hidden = !isPlaylistTab;
+    if (isPlaylistTab) {
+        if (self.selectedPlaylistIndex >= 0 && self.selectedPlaylistIndex < (NSInteger)self.playlists.count) {
+            NSDictionary *pl = self.playlists[self.selectedPlaylistIndex];
+            [self.playlistActionLeftBtn setTitle:@"< Quay lại" forState:UIControlStateNormal];
+            self.playlistHeaderTitle.text = pl[@"name"] ?: @"Playlist";
+            self.playlistActionRightBtn.hidden = NO;
+        } else {
+            [self.playlistActionLeftBtn setTitle:@"+ Tạo mới" forState:UIControlStateNormal];
+            self.playlistHeaderTitle.text = @"Danh sách Playlist";
+            self.playlistActionRightBtn.hidden = YES;
+        }
+    }
+    [self.view setNeedsLayout];
 }
 
 - (void)onTabChanged:(UISegmentedControl *)sender {
     [self.searchBar resignFirstResponder];
+    [self refreshPlaylistHeader];
     [self.tableView reloadData];
     if (sender.selectedSegmentIndex == 0) {
         self.statusLabel.hidden = (self.searchResults.count > 0);
         self.statusLabel.text = @"Nhập tên bài hát để tìm kiếm.";
-    } else {
+    } else if (sender.selectedSegmentIndex == 1) {
         self.statusLabel.hidden = (self.queue.count > 0);
         self.statusLabel.text = @"Danh sách phát đang trống.";
+    } else {
+        if (self.selectedPlaylistIndex >= 0 && self.selectedPlaylistIndex < (NSInteger)self.playlists.count) {
+            NSArray *songs = self.playlists[self.selectedPlaylistIndex][@"songs"];
+            self.statusLabel.hidden = (songs.count > 0);
+            self.statusLabel.text = @"Playlist này chưa có bài nào.";
+        } else {
+            self.statusLabel.hidden = (self.playlists.count > 0);
+            self.statusLabel.text = @"Chưa có Playlist nào.";
+        }
     }
 }
+
+#pragma mark - Playlist Actions
+
+- (void)onPlaylistLeftAction {
+    if (self.selectedPlaylistIndex >= 0) {
+        self.selectedPlaylistIndex = -1;
+        [self refreshPlaylistHeader];
+        [self.tableView reloadData];
+        self.statusLabel.hidden = (self.playlists.count > 0);
+        return;
+    }
+
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Tạo Playlist mới"
+                                                                   message:@"Nhập tên playlist:"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"Ví dụ: Nhạc Chill";
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Tạo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *name = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (name.length > 0) {
+            [self.playlists addObject:[NSMutableDictionary dictionaryWithDictionary:@{
+                @"name": name,
+                @"songs": [NSMutableArray array]
+            }]];
+            [self savePlaylists];
+            [self.tableView reloadData];
+            self.statusLabel.hidden = YES;
+        }
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)onPlayAllPlaylist {
+    if (self.selectedPlaylistIndex < 0 || self.selectedPlaylistIndex >= (NSInteger)self.playlists.count) return;
+    NSArray *rawSongs = self.playlists[self.selectedPlaylistIndex][@"songs"];
+    if (rawSongs.count == 0) return;
+
+    [self.queue removeAllObjects];
+    for (NSDictionary *d in rawSongs) {
+        ZingSong *s = [ZingSong fromDictionary:d];
+        if (s) [self.queue addObject:s];
+    }
+    [self updateQueueTabTitle];
+    if (self.queue.count > 0) {
+        [self playSongAtQueueIndex:0];
+    }
+}
+
+- (void)promptAddSongToPlaylist:(ZingSong *)song {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:song.title
+                                                                   message:@"Chọn hành động:"
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Thêm vào Đang phát" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        for (ZingSong *q in self.queue) {
+            if ([q.songId isEqualToString:song.songId]) return;
+        }
+        [self.queue addObject:song];
+        [self updateQueueTabTitle];
+    }]];
+
+    for (NSInteger i = 0; i < (NSInteger)self.playlists.count; i++) {
+        NSMutableDictionary *pl = self.playlists[i];
+        NSString *plTitle = [NSString stringWithFormat:@"Thêm vào Playlist: %@", pl[@"name"]];
+        [sheet addAction:[UIAlertAction actionWithTitle:plTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            NSMutableArray *songs = pl[@"songs"];
+            for (NSDictionary *d in songs) {
+                if ([d[@"songId"] isEqualToString:song.songId]) return;
+            }
+            [songs addObject:[song toDictionary]];
+            [self savePlaylists];
+            if (self.tabControl.selectedSegmentIndex == 2) {
+                [self.tableView reloadData];
+            }
+        }]];
+    }
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.sourceView = self.view;
+        sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0, 1, 1);
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+#pragma mark - Search & Playback
 
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
     [searchBar resignFirstResponder];
@@ -236,6 +501,7 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     if (kw.length == 0) return;
 
     self.tabControl.selectedSegmentIndex = 0;
+    [self refreshPlaylistHeader];
     self.statusLabel.hidden = NO;
     self.statusLabel.text = [NSString stringWithFormat:@"Đang tìm \"%@\"...", kw];
 
@@ -262,6 +528,10 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     self.npArtistLabel.text = @"Đang tải stream...";
     [self.tableView reloadData];
 
+    NSError *sessErr = nil;
+    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&sessErr];
+    [[AVAudioSession sharedInstance] setActive:YES error:&sessErr];
+
     [[ZingAPI shared] getStreamURL:song.songId completion:^(NSURL *streamURL, NSError *error) {
         if (error || !streamURL) {
             self.npArtistLabel.text = error.localizedDescription ?: @"Không phát được bài này";
@@ -277,6 +547,7 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
         self.player = [AVPlayer playerWithPlayerItem:item];
         [self.player play];
         [self.playBtn setTitle:@"Dừng" forState:UIControlStateNormal];
+        [self updateNowPlayingInfo];
 
         __weak typeof(self) weakSelf = self;
         self.timeObserver = [self.player addPeriodicTimeObserverForInterval:CMTimeMake(1, 2) queue:dispatch_get_main_queue() usingBlock:^(CMTime time) {
@@ -287,6 +558,7 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
                 weakSelf.curTimeLabel.text = [weakSelf formatTime:(NSInteger)cur];
                 weakSelf.durTimeLabel.text = [weakSelf formatTime:(NSInteger)dur];
                 weakSelf.seekSlider.value = (float)(cur / dur);
+                [weakSelf updateNowPlayingInfo];
             }
         }];
     }];
@@ -301,6 +573,7 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     if (!manual && self.repeatMode == RepeatModeOne && self.currentIndex >= 0) {
         [self.player seekToTime:kCMTimeZero];
         [self.player play];
+        [self updateNowPlayingInfo];
         return;
     }
     if (self.shuffleOn && self.queue.count > 1) {
@@ -318,6 +591,7 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
         [self playSongAtQueueIndex:0];
     } else {
         [self.playBtn setTitle:@"Phát" forState:UIControlStateNormal];
+        [self updateNowPlayingInfo];
     }
 }
 
@@ -327,12 +601,14 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
         return;
     }
     if (self.player.rate == 0.0) {
+        [[AVAudioSession sharedInstance] setActive:YES error:nil];
         [self.player play];
         [self.playBtn setTitle:@"Dừng" forState:UIControlStateNormal];
     } else {
         [self.player pause];
         [self.playBtn setTitle:@"Phát" forState:UIControlStateNormal];
     }
+    [self updateNowPlayingInfo];
 }
 
 - (void)onNextTap {
@@ -343,6 +619,7 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     if (self.queue.count == 0) return;
     if (self.player && CMTimeGetSeconds(self.player.currentTime) > 3.0) {
         [self.player seekToTime:kCMTimeZero];
+        [self updateNowPlayingInfo];
         return;
     }
     NSInteger prev = self.currentIndex - 1;
@@ -381,6 +658,7 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
         if (!isnan(dur) && dur > 0) {
             CMTime target = CMTimeMakeWithSeconds(self.seekSlider.value * dur, NSEC_PER_SEC);
             [self.player seekToTime:target];
+            [self updateNowPlayingInfo];
         }
     }
     self.isSeeking = NO;
@@ -389,7 +667,14 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
 #pragma mark - UITableViewDataSource & Delegate
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return (self.tabControl.selectedSegmentIndex == 0) ? self.searchResults.count : self.queue.count;
+    NSInteger tab = self.tabControl.selectedSegmentIndex;
+    if (tab == 0) return self.searchResults.count;
+    if (tab == 1) return self.queue.count;
+    if (self.selectedPlaylistIndex >= 0 && self.selectedPlaylistIndex < (NSInteger)self.playlists.count) {
+        NSArray *songs = self.playlists[self.selectedPlaylistIndex][@"songs"];
+        return songs.count;
+    }
+    return self.playlists.count;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -404,8 +689,34 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
         cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
     }
 
-    BOOL isSearchTab = (self.tabControl.selectedSegmentIndex == 0);
-    ZingSong *song = isSearchTab ? self.searchResults[indexPath.row] : self.queue[indexPath.row];
+    NSInteger tab = self.tabControl.selectedSegmentIndex;
+    if (tab == 2 && self.selectedPlaylistIndex < 0) {
+        NSDictionary *pl = self.playlists[indexPath.row];
+        NSArray *songs = pl[@"songs"];
+        cell.textLabel.text = pl[@"name"] ?: @"Playlist";
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu bài hát", (unsigned long)songs.count];
+        cell.backgroundColor = [UIColor clearColor];
+
+        UIButton *delPlBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        delPlBtn.frame = CGRectMake(0, 0, 44, 30);
+        [delPlBtn setTitle:@"Xóa" forState:UIControlStateNormal];
+        [delPlBtn setTitleColor:[UIColor colorWithRed:0.9 green:0.4 blue:0.4 alpha:1.0] forState:UIControlStateNormal];
+        delPlBtn.tag = indexPath.row;
+        [delPlBtn addTarget:self action:@selector(onDeletePlaylistRow:) forControlEvents:UIControlEventTouchUpInside];
+        cell.accessoryView = delPlBtn;
+        return cell;
+    }
+
+    ZingSong *song = nil;
+    if (tab == 0) {
+        song = self.searchResults[indexPath.row];
+    } else if (tab == 1) {
+        song = self.queue[indexPath.row];
+    } else {
+        NSArray *songs = self.playlists[self.selectedPlaylistIndex][@"songs"];
+        song = [ZingSong fromDictionary:songs[indexPath.row]];
+    }
+
     cell.textLabel.text = song.isVip ? [NSString stringWithFormat:@"[VIP] %@", song.title] : song.title;
     cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ • %@", song.artist, [self formatTime:song.duration]];
 
@@ -414,25 +725,25 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     cell.backgroundColor = playing ? [UIColor colorWithRed:0.18 green:0.12 blue:0.22 alpha:1.0] : [UIColor clearColor];
 
     UIButton *accBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    accBtn.frame = CGRectMake(0, 0, 44, 30);
-    [accBtn setTitle:(isSearchTab ? @"+DS" : @"Xóa") forState:UIControlStateNormal];
+    accBtn.frame = CGRectMake(0, 0, 46, 30);
+    [accBtn setTitle:(tab == 0 ? @"+Thêm" : @"Xóa") forState:UIControlStateNormal];
     [accBtn setTitleColor:[UIColor colorWithRed:0.8 green:0.6 blue:0.95 alpha:1.0] forState:UIControlStateNormal];
     accBtn.tag = indexPath.row;
-    [accBtn removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
-    [accBtn addTarget:self action:(isSearchTab ? @selector(onAddQueueRow:) : @selector(onDeleteQueueRow:)) forControlEvents:UIControlEventTouchUpInside];
+    if (tab == 0) {
+        [accBtn addTarget:self action:@selector(onAddSearchRow:) forControlEvents:UIControlEventTouchUpInside];
+    } else if (tab == 1) {
+        [accBtn addTarget:self action:@selector(onDeleteQueueRow:) forControlEvents:UIControlEventTouchUpInside];
+    } else {
+        [accBtn addTarget:self action:@selector(onDeletePlaylistSongRow:) forControlEvents:UIControlEventTouchUpInside];
+    }
     cell.accessoryView = accBtn;
     return cell;
 }
 
-- (void)onAddQueueRow:(UIButton *)sender {
+- (void)onAddSearchRow:(UIButton *)sender {
     NSInteger row = sender.tag;
     if (row < 0 || row >= (NSInteger)self.searchResults.count) return;
-    ZingSong *song = self.searchResults[row];
-    for (ZingSong *q in self.queue) {
-        if ([q.songId isEqualToString:song.songId]) return;
-    }
-    [self.queue addObject:song];
-    [self updateQueueTabTitle];
+    [self promptAddSongToPlaylist:self.searchResults[row]];
 }
 
 - (void)onDeleteQueueRow:(UIButton *)sender {
@@ -446,6 +757,7 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
         self.npTitleLabel.text = @"Chưa phát bài nào";
         self.npArtistLabel.text = @"Chọn bài hát để nghe";
         [self.playBtn setTitle:@"Phát" forState:UIControlStateNormal];
+        [self updateNowPlayingInfo];
     } else if (row < self.currentIndex) {
         self.currentIndex--;
     }
@@ -453,11 +765,32 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
     [self.tableView reloadData];
 }
 
+- (void)onDeletePlaylistRow:(UIButton *)sender {
+    NSInteger row = sender.tag;
+    if (row < 0 || row >= (NSInteger)self.playlists.count) return;
+    [self.playlists removeObjectAtIndex:row];
+    [self savePlaylists];
+    [self.tableView reloadData];
+    self.statusLabel.hidden = (self.playlists.count > 0);
+}
+
+- (void)onDeletePlaylistSongRow:(UIButton *)sender {
+    if (self.selectedPlaylistIndex < 0 || self.selectedPlaylistIndex >= (NSInteger)self.playlists.count) return;
+    NSMutableArray *songs = self.playlists[self.selectedPlaylistIndex][@"songs"];
+    NSInteger row = sender.tag;
+    if (row < 0 || row >= (NSInteger)songs.count) return;
+    [songs removeObjectAtIndex:row];
+    [self savePlaylists];
+    [self.tableView reloadData];
+    self.statusLabel.hidden = (songs.count > 0);
+}
+
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     [self.searchBar resignFirstResponder];
 
-    if (self.tabControl.selectedSegmentIndex == 0) {
+    NSInteger tab = self.tabControl.selectedSegmentIndex;
+    if (tab == 0) {
         ZingSong *song = self.searchResults[indexPath.row];
         NSInteger existing = -1;
         for (NSInteger i = 0; i < (NSInteger)self.queue.count; i++) {
@@ -473,8 +806,28 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
             [self updateQueueTabTitle];
             [self playSongAtQueueIndex:self.queue.count - 1];
         }
-    } else {
+    } else if (tab == 1) {
         [self playSongAtQueueIndex:indexPath.row];
+    } else {
+        if (self.selectedPlaylistIndex < 0) {
+            self.selectedPlaylistIndex = indexPath.row;
+            [self refreshPlaylistHeader];
+            [self.tableView reloadData];
+            NSArray *songs = self.playlists[self.selectedPlaylistIndex][@"songs"];
+            self.statusLabel.hidden = (songs.count > 0);
+            self.statusLabel.text = @"Playlist này chưa có bài nào.";
+        } else {
+            NSArray *rawSongs = self.playlists[self.selectedPlaylistIndex][@"songs"];
+            [self.queue removeAllObjects];
+            for (NSDictionary *d in rawSongs) {
+                ZingSong *s = [ZingSong fromDictionary:d];
+                if (s) [self.queue addObject:s];
+            }
+            [self updateQueueTabTitle];
+            if (indexPath.row < (NSInteger)self.queue.count) {
+                [self playSongAtQueueIndex:indexPath.row];
+            }
+        }
     }
 }
 

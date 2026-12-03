@@ -8,6 +8,26 @@ static NSString * const kZingSecretKey = @"2aa2d1c561e809b267f3638c4a307aab";
 static NSString * const kZingApiKey    = @"88265e23d4284f25963e6eedac8fbfa3";
 
 @implementation ZingSong
+- (NSDictionary *)toDictionary {
+    return @{
+        @"songId": self.songId ?: @"",
+        @"title": self.title ?: @"",
+        @"artist": self.artist ?: @"",
+        @"duration": @(self.duration),
+        @"isVip": @(self.isVip)
+    };
+}
+
++ (instancetype)fromDictionary:(NSDictionary *)dict {
+    if (![dict isKindOfClass:[NSDictionary class]]) return nil;
+    ZingSong *s = [[ZingSong alloc] init];
+    s.songId = dict[@"songId"] ?: @"";
+    s.title = dict[@"title"] ?: @"Không rõ tên";
+    s.artist = dict[@"artist"] ?: @"Nhiều ca sĩ";
+    s.duration = [dict[@"duration"] integerValue];
+    s.isVip = [dict[@"isVip"] boolValue];
+    return s;
+}
 @end
 
 @interface ZingAPI ()

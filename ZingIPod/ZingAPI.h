@@ -6,6 +6,8 @@
 @property (nonatomic, copy) NSString *artist;
 @property (nonatomic, assign) NSInteger duration;
 @property (nonatomic, assign) BOOL isVip;
+- (NSDictionary *)toDictionary;
++ (instancetype)fromDictionary:(NSDictionary *)dict;
 @end
 
 @interface ZingAPI : NSObject
