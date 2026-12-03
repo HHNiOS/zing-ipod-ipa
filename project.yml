@@ -1,0 +1,27 @@
+name: ZingIPod
+options:
+  bundleIdPrefix: com.local.zingipod
+  deploymentTarget:
+    iOS: "12.0"
+settings:
+  base:
+    IPHONEOS_DEPLOYMENT_TARGET: "12.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    PRODUCT_NAME: ZingIPod
+    ENABLE_BITCODE: NO
+    CODE_SIGN_IDENTITY: ""
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGNING_ALLOWED: NO
+targets:
+  ZingIPod:
+    type: application
+    platform: iOS
+    sources:
+      - path: ZingIPod
+    info:
+      path: ZingIPod/Info.plist
+    settings:
+      base:
+        INFOPLIST_FILE: ZingIPod/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.zingipod.app
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
