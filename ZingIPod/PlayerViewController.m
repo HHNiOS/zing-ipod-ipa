@@ -33,6 +33,7 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
 @property (nonatomic, assign) RepeatMode repeatMode;
 @property (nonatomic, assign) BOOL isSeeking;
 
+@property (nonatomic, strong) UIView *dividerLine;
 @property (nonatomic, strong) AVPlayer *player;
 @property (nonatomic, strong) id timeObserver;
 @end
@@ -68,111 +69,130 @@ typedef NS_ENUM(NSInteger, RepeatMode) {
 }
 
 - (void)setupUI {
-    CGRect bounds = self.view.bounds;
-    CGFloat topPad = 24.0;
-    if (@available(iOS 11.0, *)) {
-        UIWindow *win = [UIApplication sharedApplication].keyWindow;
-        if (win.safeAreaInsets.top > 20.0) {
-            topPad = win.safeAreaInsets.top;
-        }
-    }
-
-    self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, topPad, bounds.size.width, 44)];
+    self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectZero];
     self.searchBar.delegate = self;
     self.searchBar.placeholder = @"Tìm bài hát, ca sĩ trên Zing MP3...";
     self.searchBar.barStyle = UIBarStyleBlack;
     self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
-    self.searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    if (@available(iOS 13.0, *)) {
+        self.searchBar.searchTextField.textColor = [UIColor whiteColor];
+    } else {
+        UITextField *tf = [self.searchBar valueForKey:@"_searchField"];
+        if ([tf isKindOfClass:[UITextField class]]) {
+            tf.textColor = [UIColor whiteColor];
+        }
+    }
     [self.view addSubview:self.searchBar];
 
     self.tabControl = [[UISegmentedControl alloc] initWithItems:@[@"Tìm kiếm", @"Danh sách (0)"]];
-    self.tabControl.frame = CGRectMake(12, topPad + 50, bounds.size.width - 24, 30);
     self.tabControl.selectedSegmentIndex = 0;
     self.tabControl.tintColor = [UIColor colorWithRed:0.61 green:0.35 blue:0.71 alpha:1.0];
-    self.tabControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.tabControl addTarget:self action:@selector(onTabChanged:) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:self.tabControl];
 
-    CGFloat dockHeight = 148.0;
-    CGFloat listTop = topPad + 88.0;
-    self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, listTop, bounds.size.width, bounds.size.height - listTop - dockHeight) style:UITableViewStylePlain];
+    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.backgroundColor = [UIColor clearColor];
     self.tableView.separatorColor = [UIColor colorWithWhite:0.2 alpha:1.0];
-    self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:self.tableView];
 
-    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, listTop + 20, bounds.size.width - 32, 44)];
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.statusLabel.text = @"Nhập tên bài hát để tìm kiếm.";
     self.statusLabel.textColor = [UIColor lightGrayColor];
     self.statusLabel.font = [UIFont systemFontOfSize:13];
     self.statusLabel.textAlignment = NSTextAlignmentCenter;
     self.statusLabel.numberOfLines = 2;
-    self.statusLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.view addSubview:self.statusLabel];
 
-    self.playerDock = [[UIView alloc] initWithFrame:CGRectMake(0, bounds.size.height - dockHeight, bounds.size.width, dockHeight)];
+    self.playerDock = [[UIView alloc] initWithFrame:CGRectZero];
     self.playerDock.backgroundColor = [UIColor colorWithRed:0.11 green:0.11 blue:0.12 alpha:1.0];
-    self.playerDock.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
     [self.view addSubview:self.playerDock];
 
-    UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, 1)];
-    divider.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1.0];
-    divider.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [self.playerDock addSubview:divider];
+    self.dividerLine = [[UIView alloc] initWithFrame:CGRectZero];
+    self.dividerLine.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1.0];
+    [self.playerDock addSubview:self.dividerLine];
 
-    self.npTitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 8, bounds.size.width - 24, 20)];
+    self.npTitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.npTitleLabel.text = @"Chưa phát bài nào";
     self.npTitleLabel.textColor = [UIColor whiteColor];
     self.npTitleLabel.font = [UIFont boldSystemFontOfSize:14];
-    self.npTitleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.playerDock addSubview:self.npTitleLabel];
 
-    self.npArtistLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 28, bounds.size.width - 24, 16)];
+    self.npArtistLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.npArtistLabel.text = @"Chọn bài hát để nghe";
     self.npArtistLabel.textColor = [UIColor lightGrayColor];
     self.npArtistLabel.font = [UIFont systemFontOfSize:12];
-    self.npArtistLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.playerDock addSubview:self.npArtistLabel];
 
-    self.curTimeLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 52, 42, 20)];
+    self.curTimeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.curTimeLabel.text = @"0:00";
     self.curTimeLabel.textColor = [UIColor lightGrayColor];
     self.curTimeLabel.font = [UIFont systemFontOfSize:11];
     [self.playerDock addSubview:self.curTimeLabel];
 
-    self.durTimeLabel = [[UILabel alloc] initWithFrame:CGRectMake(bounds.size.width - 54, 52, 42, 20)];
+    self.durTimeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.durTimeLabel.text = @"0:00";
     self.durTimeLabel.textColor = [UIColor lightGrayColor];
     self.durTimeLabel.font = [UIFont systemFontOfSize:11];
     self.durTimeLabel.textAlignment = NSTextAlignmentRight;
-    self.durTimeLabel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [self.playerDock addSubview:self.durTimeLabel];
 
-    self.seekSlider = [[UISlider alloc] initWithFrame:CGRectMake(58, 48, bounds.size.width - 116, 28)];
+    self.seekSlider = [[UISlider alloc] initWithFrame:CGRectZero];
     self.seekSlider.minimumValue = 0.0;
     self.seekSlider.maximumValue = 1.0;
     self.seekSlider.minimumTrackTintColor = [UIColor colorWithRed:0.61 green:0.35 blue:0.71 alpha:1.0];
-    self.seekSlider.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.seekSlider addTarget:self action:@selector(onSeekTouchDown) forControlEvents:UIControlEventTouchDown];
     [self.seekSlider addTarget:self action:@selector(onSeekRelease) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
     [self.playerDock addSubview:self.seekSlider];
 
-    CGFloat btnY = 86.0;
-    CGFloat totalW = bounds.size.width - 24;
-    CGFloat btnW = floor((totalW - 16) / 5.0);
-    self.shuffleBtn = [self makeControlButton:@"Trộn" frame:CGRectMake(12, btnY, btnW, 38) primary:NO action:@selector(onShuffleTap)];
-    self.prevBtn    = [self makeControlButton:@"<<" frame:CGRectMake(12 + (btnW + 4) * 1, btnY, btnW, 38) primary:NO action:@selector(onPrevTap)];
-    self.playBtn    = [self makeControlButton:@"Phát" frame:CGRectMake(12 + (btnW + 4) * 2, btnY, btnW, 38) primary:YES action:@selector(onPlayTap)];
-    self.nextBtn    = [self makeControlButton:@">>" frame:CGRectMake(12 + (btnW + 4) * 3, btnY, btnW, 38) primary:NO action:@selector(onNextTap)];
-    self.repeatBtn  = [self makeControlButton:@"Lặp:0" frame:CGRectMake(12 + (btnW + 4) * 4, btnY, btnW, 38) primary:NO action:@selector(onRepeatTap)];
+    self.shuffleBtn = [self makeControlButton:@"Trộn" frame:CGRectZero primary:NO action:@selector(onShuffleTap)];
+    self.prevBtn    = [self makeControlButton:@"<<" frame:CGRectZero primary:NO action:@selector(onPrevTap)];
+    self.playBtn    = [self makeControlButton:@"Phát" frame:CGRectZero primary:YES action:@selector(onPlayTap)];
+    self.nextBtn    = [self makeControlButton:@">>" frame:CGRectZero primary:NO action:@selector(onNextTap)];
+    self.repeatBtn  = [self makeControlButton:@"Lặp:0" frame:CGRectZero primary:NO action:@selector(onRepeatTap)];
 
     [self.playerDock addSubview:self.shuffleBtn];
     [self.playerDock addSubview:self.prevBtn];
     [self.playerDock addSubview:self.playBtn];
     [self.playerDock addSubview:self.nextBtn];
     [self.playerDock addSubview:self.repeatBtn];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect bounds = self.view.bounds;
+    CGFloat topPad = 20.0;
+    CGFloat bottomPad = 0.0;
+    if (@available(iOS 11.0, *)) {
+        topPad = MAX(20.0, self.view.safeAreaInsets.top);
+        bottomPad = self.view.safeAreaInsets.bottom;
+    }
+
+    self.searchBar.frame = CGRectMake(0, topPad, bounds.size.width, 44);
+    self.tabControl.frame = CGRectMake(12, topPad + 50, bounds.size.width - 24, 30);
+
+    CGFloat dockHeight = 140.0 + bottomPad;
+    CGFloat listTop = topPad + 88.0;
+    self.tableView.frame = CGRectMake(0, listTop, bounds.size.width, bounds.size.height - listTop - dockHeight);
+    self.statusLabel.frame = CGRectMake(16, listTop + 20, bounds.size.width - 32, 44);
+
+    self.playerDock.frame = CGRectMake(0, bounds.size.height - dockHeight, bounds.size.width, dockHeight);
+    self.dividerLine.frame = CGRectMake(0, 0, bounds.size.width, 1);
+    self.npTitleLabel.frame = CGRectMake(12, 8, bounds.size.width - 24, 20);
+    self.npArtistLabel.frame = CGRectMake(12, 28, bounds.size.width - 24, 16);
+    self.curTimeLabel.frame = CGRectMake(12, 52, 42, 20);
+    self.durTimeLabel.frame = CGRectMake(bounds.size.width - 54, 52, 42, 20);
+    self.seekSlider.frame = CGRectMake(58, 48, bounds.size.width - 116, 28);
+
+    CGFloat btnY = 86.0;
+    CGFloat totalW = bounds.size.width - 24;
+    CGFloat btnW = floor((totalW - 16) / 5.0);
+    self.shuffleBtn.frame = CGRectMake(12, btnY, btnW, 38);
+    self.prevBtn.frame    = CGRectMake(12 + (btnW + 4) * 1, btnY, btnW, 38);
+    self.playBtn.frame    = CGRectMake(12 + (btnW + 4) * 2, btnY, btnW, 38);
+    self.nextBtn.frame    = CGRectMake(12 + (btnW + 4) * 3, btnY, btnW, 38);
+    self.repeatBtn.frame  = CGRectMake(12 + (btnW + 4) * 4, btnY, btnW, 38);
 }
 
 - (UIButton *)makeControlButton:(NSString *)title frame:(CGRect)frame primary:(BOOL)primary action:(SEL)action {
